@@ -1,0 +1,96 @@
+name: Build KLIMAT125 Sync IPA
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build-sync-ios.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract source
+        run: unzip -q KLIMAT125_iOS_Source.zip
+      - name: Patch iOS Sync
+        working-directory: KLIMAT125_iOS_Source
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import plistlib
+          p=Path('main.m')
+          s=p.read_text()
+          s=s.replace('KlimatViewController : UIViewController','KlimatViewController : UIViewController <WKNavigationDelegate>')
+          s=s.replace('    self.web.translatesAutoresizingMaskIntoConstraints = NO;', '''    self.web.navigationDelegate = self;
+              self.title = @"KLIMAT 125 Sync";
+              self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Độc lập" style:UIBarButtonItemStylePlain target:self action:@selector(loadOffline)];
+              self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Kết nối PC" style:UIBarButtonItemStylePlain target:self action:@selector(connectPC)];
+              self.web.translatesAutoresizingMaskIntoConstraints = NO;''')
+          s=s.replace('    NSURL *url = [[NSBundle mainBundle]', '''    [self loadOffline];
+          }
+          - (void)loadOffline {
+              self.title = @"KLIMAT 125 · Độc lập";
+              NSURL *url = [[NSBundle mainBundle]''')
+          s=s.replace('    [self.web loadFileURL:url allowingReadAccessToURL:[[NSBundle mainBundle] resourceURL]];\n}', '''    [self.web loadFileURL:url allowingReadAccessToURL:[[NSBundle mainBundle] resourceURL]];
+          }
+          - (void)connectPC {
+              UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Kết nối máy tính" message:@"Chạy START.bat trên PC. Nhập IPv4 của PC (ví dụ 192.168.1.105), sau đó nhập PIN trên panel. Chỉ dùng mạng riêng tin cậy." preferredStyle:UIAlertControllerStyleAlert];
+              [a addTextFieldWithConfigurationHandler:^(UITextField *f) {
+                  f.placeholder = @"192.168.1.105";
+                  f.text = [[NSUserDefaults standardUserDefaults] stringForKey:@"pcIP"];
+                  f.autocapitalizationType = UITextAutocapitalizationTypeNone;
+                  f.autocorrectionType = UITextAutocorrectionTypeNo;
+                  f.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
+              }];
+              [a addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
+              [a addAction:[UIAlertAction actionWithTitle:@"Kết nối" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                  NSString *ip = [a.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+                  NSArray *parts = [ip componentsSeparatedByString:@"."];
+                  BOOL valid = parts.count == 4;
+                  for (NSString *part in parts) {
+                      if (!part.length || part.length > 3 || [part rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789"] invertedSet]].location != NSNotFound || part.intValue > 255) valid = NO;
+                  }
+                  if (valid) {
+                      int x=[parts[0] intValue], y=[parts[1] intValue];
+                      valid = x==10 || (x==172 && y>=16 && y<=31) || (x==192 && y==168) || (x==100 && y>=64 && y<=127);
+                  }
+                  if (!valid) { [self showError:@"Nhập IPv4 nội bộ của PC, không nhập http:// hoặc :8765."]; return; }
+                  [[NSUserDefaults standardUserDefaults] setObject:ip forKey:@"pcIP"];
+                  NSURL *url=[NSURL URLWithString:[NSString stringWithFormat:@"http://%@:8765/?remote=1",ip]];
+                  self.title=@"Đang kết nối…";
+                  [self.web loadRequest:[NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10]];
+              }]];
+              [self presentViewController:a animated:YES completion:nil];
+          }
+          - (void)showError:(NSString *)message {
+              UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Chưa kết nối PC" message:message preferredStyle:UIAlertControllerStyleAlert];
+              [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+              if (!self.presentedViewController) [self presentViewController:a animated:YES completion:nil];
+          }
+          - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
+              self.title = webView.URL.isFileURL ? @"KLIMAT 125 · Độc lập" : @"KLIMAT 125 · PC";
+          }
+          - (void)webView:(WKWebView *)webView didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+              if (error.code==NSURLErrorCancelled) return;
+              self.title=@"Chưa kết nối PC";
+              [self showError:@"Kiểm tra START.bat, IPv4, Wi-Fi và quyền Mạng cục bộ trong Cài đặt iPhone. Sau đó bấm Kết nối PC để thử lại."];
+          }
+          - (void)webView:(WKWebView *)webView didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+              [self webView:webView didFailProvisionalNavigation:navigation withError:error];
+          }''')
+          s=s.replace('self.window.rootViewController = [[KlimatViewController alloc] init];','self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:[[KlimatViewController alloc] init]];')
+          p.write_text(s)
+          p=Path('resources/Info.plist'); d=plistlib.loads(p.read_bytes());d.update(CFBundleDisplayName='KLIMAT Sync',CFBundleIdentifier='vn.klimat125.sync',CFBundleShortVersionString='2.0',CFBundleVersion='2',NSLocalNetworkUsageDescription='Kết nối với máy chủ mô phỏng KLIMAT 125 trên máy tính của bạn.',NSAppTransportSecurity={'NSAllowsLocalNetworking':True,'NSAllowsArbitraryLoadsInWebContent':True});p.write_bytes(plistlib.dumps(d))
+          p=Path('build_ipa.sh');p.write_text(p.read_text().replace('-framework Foundation','-framework Foundation -framework CoreGraphics'))
+          PY
+      - name: Build IPA
+        working-directory: KLIMAT125_iOS_Source
+        run: |
+          bash build_ipa.sh
+          mv build/KLIMAT125.ipa build/KLIMAT125_Sync.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KLIMAT125-Sync-IPA
+          path: KLIMAT125_iOS_Source/build/KLIMAT125_Sync.ipa
+          if-no-files-found: error
