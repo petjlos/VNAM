@@ -13,6 +13,11 @@ jobs:
       - name: Extract source
         run: unzip -q KLIMAT125_iOS_Source.zip
 
+      - name: Fix CoreGraphics
+        run: |
+          cd KLIMAT125_iOS_Source
+          sed -i '' 's/-framework Foundation/-framework Foundation -framework CoreGraphics/' build_ipa.sh
+
       - name: Build IPA
         run: |
           cd KLIMAT125_iOS_Source
@@ -23,3 +28,4 @@ jobs:
         with:
           name: KLIMAT125-IPA
           path: KLIMAT125_iOS_Source/build/KLIMAT125.ipa
+          if-no-files-found: error
